@@ -1,3 +1,8 @@
+import sideHungEvidence from './fixtures/sidehung-desktop-proof.json';
+import actualSideHungCloud from './fixtures/sidehung-cloud-report.json';
+import {SIDE_HUNG_DEFINITION} from '../src/sideHung';
+import {SIDE_HUNG_BUILDER} from '../src/sideHungHandoff';
+import {SIDE_HUNG_ADAPTER,validateSideHungRequest,validateSideHungCloudReport} from './sideHungCloud';
 import {sharedFixture} from '../src/sharedParameters.test-fixture';
 import {NATIVE_BUILDER} from '../src/nativeHandoff';
 import {describe,it,expect,vi} from 'vitest';
@@ -19,8 +24,10 @@ const requestText=JSON.stringify(createBuildRequest(approval,INITIAL),null,2);
 const post=()=>new Request('https://lithic.test/api/revit/jobs',{method:'POST',headers:{origin:'https://lithic.test','content-type':'application/json','oai-authenticated-user-id':'owner'},body:requestText});
 const get=(id:string,suffix='',user='owner')=>new Request(`https://lithic.test/api/revit/jobs/${id}${suffix}`,{headers:{'oai-authenticated-user-id':user}});
 const assets={bundle:new Uint8Array([1,2,3]),template:new Uint8Array([4,5]),bundleSha256:'fixture'};
-async function fixture(change?:(r:any)=>void){
- const report:any=structuredClone(evidence),id=await sha256(new TextEncoder().encode(requestText));report.adapter='lithic-window-fixed-aps-browser/0.3.0';report.requestSha256=id;report.sourceBuilder=NATIVE_BUILDER;Object.assign(report.cases[0],sharedFixture(id));report.cases[0].familyFile=report.cases[0].familyFile.replace('LITHIC-AFKC-','LITHIC-Window-Fixed-');report.cases[0].projectFile=report.cases[0].projectFile.replace('LITHIC-AFKC-','LITHIC-Window-Fixed-');
+async function fixture(change?:(r:any)=>void,sideHung=false){
+ const text=sideHung?sideText:requestText;
+ const report:any=structuredClone(evidence),id=await sha256(new TextEncoder().encode(text));report.adapter='lithic-window-fixed-aps-browser/0.3.0';report.requestSha256=id;report.sourceBuilder=NATIVE_BUILDER;Object.assign(report.cases[0],sharedFixture(id));report.cases[0].familyFile=report.cases[0].familyFile.replace('LITHIC-AFKC-','LITHIC-Window-Fixed-');report.cases[0].projectFile=report.cases[0].projectFile.replace('LITHIC-AFKC-','LITHIC-Window-Fixed-');
+ if(sideHung){const native=structuredClone(sideHungEvidence.report);native.requestSha256=id;Object.assign(native,{projectFile:'LITHIC-Window-SideHung-Outward-HOSTED-REVIEW.rvt',projectSha256:'0'.repeat(64)});Object.keys(report).forEach(k=>delete report[k]);Object.assign(report,{kind:'lithic-cloud-proof-report',schemaVersion:'0.1',adapter:SIDE_HUNG_ADAPTER,productId:SIDE_HUNG_DEFINITION.productId,sourceBuilder:SIDE_HUNG_BUILDER,requestSha256:id,bundleSha256:'side-fixture',revitVersion:'2024',geometryMode:'fixed-size-snapshot',nativeParameterFlex:false,manufacturerApproved:false,visualReviewPassed:false,geometryChecksPassed:true,status:'geometry-passed-awaiting-visual-review',isolationScope:'headless-owned-sentinel',cases:[native]});}
  const family=new TextEncoder().encode('TEST ONLY RFA BYTES'),project=new TextEncoder().encode('TEST ONLY RVT BYTES');report.cases[0].familySha256=await sha256(family);report.cases[0].projectSha256=await sha256(project);change?.(report);
  const zip=zipFiles([{name:'cloud-proof-report.json',data:new TextEncoder().encode(JSON.stringify(report))},{name:report.cases[0].familyFile,data:family},{name:report.cases[0].projectFile,data:project}]);
  let phase='pending',workItems=0;
@@ -83,4 +90,21 @@ it('finishes a pre-migration pending cloud job without a new submission',async()
  const old=await (await f.env.BUCKET!.get(key))!.json<any>();delete old.builderVersion;await f.env.BUCKET!.put(key,JSON.stringify(old));
  f.phase('success');const result=await revitRoute(get(f.id),f.env,assets,f.upstream);expect((await result.json() as any).status).toBe('ready');
  const download=await revitRoute(get(f.id,'/family'),f.env,assets,f.upstream);expect(download.headers.get('content-disposition')).toContain('LITHIC-AFKC-');expect(f.workItems()).toBe(1);
+});
+
+const sideText=JSON.stringify(createBuildRequest({definition:SIDE_HUNG_DEFINITION,approvedAt:'2026-10-19T10:00:00.000Z'},(sideHungEvidence.request.configuration as import('../src/engine').Configuration)),null,2);
+const sideAssets={...assets,sideHung:{...assets,bundleSha256:'side-fixture',genericTemplate:new Uint8Array([6,7]),enabled:false}};
+const sidePost=(proof=true,text=sideText)=>new Request('https://lithic.test/api/revit/'+(proof?'proofs/sidehung':'jobs'),{method:'POST',headers:{origin:'https://lithic.test','content-type':'application/json','oai-authenticated-user-id':'owner'},body:text});
+describe('isolated side-hung APS proof',()=>{
+ it('validates the actual paid cloud proof against its configuration and pinned runtime',()=>{expect(validateSideHungCloudReport(actualSideHungCloud,{requestSha256:actualSideHungCloud.requestSha256,configuration:actualSideHungCloud.cases[0].configuration as import('../src/engine').Configuration,bundleSha256:actualSideHungCloud.bundleSha256}).familyFile).toBe('LITHIC-Window-SideHung-Outward-880x1180.rfa');});
+ it('keeps normal generation off, rejects wrong geometry and missing generic template before any APS calls',async()=>{const f=await fixture(undefined,true);expect((await revitRoute(sidePost(false),f.env,sideAssets,f.upstream)).status).toBe(503);expect((await revitRoute(sidePost(),f.env,{...assets,sideHung:{...assets}},f.upstream)).status).toBe(503);const changed=JSON.parse(sideText);changed.definition.sideHung.handing='right';expect(()=>validateSideHungRequest(JSON.stringify(changed))).toThrow();expect(f.upstream).not.toHaveBeenCalled();});
+ it('uses a separate runtime, passes both templates, permits just one proof and verifies the returned family',async()=>{const f=await fixture(undefined,true);const first=await revitRoute(sidePost(),f.env,sideAssets,f.upstream);expect(first.status).toBe(202);expect(await first.json()).toMatchObject({productId:SIDE_HUNG_DEFINITION.productId,status:'queued'});await revitRoute(sidePost(),f.env,sideAssets,f.upstream);expect(f.workItems()).toBe(1);
+ const changed=JSON.parse(sideText);changed.approvedAt='2026-10-19T11:00:00.000Z';expect((await revitRoute(sidePost(true,JSON.stringify(changed,null,2)),f.env,sideAssets,f.upstream)).status).toBe(409);
+ const calls=(f.upstream as any).mock.calls;expect(calls.some(([url,init]:any)=>String(url).endsWith('/appbundles')&&JSON.parse(init.body).id==='LithicWindowSideHungBrowser')).toBe(true);
+ const upload=calls.find(([url,init]:any)=>String(url).includes('amazonaws.com')&&init?.method==='PUT');const {unzipSync}=await import('fflate');expect(Object.keys(unzipSync(new Uint8Array(upload[1].body)))).toEqual(['request.json','manifest.json','window.rft','generic.rft']);
+ f.phase('success');expect(await(await revitRoute(get(f.id),f.env,sideAssets,f.upstream)).json()).toMatchObject({status:'ready',nativeChecksPassed:true,visualReviewPassed:false});expect((await revitRoute(get(f.id,'/family'),f.env,sideAssets,f.upstream)).headers.get('content-disposition')).toContain('SideHung-Outward');expect(f.workItems()).toBe(1);
+ });
+ it('refuses mismatched angle, material, host matrix, bundle and file evidence',async()=>{for(const change of [(r:any)=>r.cases[0].configuration.openingAngleDegrees=0,(r:any)=>r.cases[0].materialCases[0].actualSolids=0,(r:any)=>r.cases[0].hostedCases.pop(),(r:any)=>r.bundleSha256='wrong',(r:any)=>r.cases[0].familySha256='0'.repeat(64)]){const f=await fixture(change,true);await revitRoute(sidePost(),f.env,sideAssets,f.upstream);f.phase('success');expect(await(await revitRoute(get(f.id),f.env,sideAssets,f.upstream)).json()).toMatchObject({status:'needs-attention',nativeChecksPassed:false});expect((await revitRoute(get(f.id,'/family'),f.env,sideAssets,f.upstream)).status).toBe(409);expect(f.workItems()).toBe(1);}});
+ it('never accepts fixed evidence as side-hung evidence',async()=>{const f=await fixture();expect(()=>validateSideHungCloudReport(f.report,{requestSha256:f.id,configuration:(sideHungEvidence.request.configuration as import('../src/engine').Configuration),bundleSha256:'side-fixture'})).toThrow();});
+ it('accepts normal side-hung browser builds only with the reviewed capability enabled',async()=>{const f=await fixture(undefined,true);const enabled={...sideAssets,sideHung:{...sideAssets.sideHung,enabled:true}};expect((await revitRoute(sidePost(false),f.env,enabled,f.upstream)).status).toBe(202);await revitRoute(sidePost(false),f.env,enabled,f.upstream);expect(f.workItems()).toBe(1);expect(await(await revitRoute(new Request('https://lithic.test/api/revit/status'),f.env,enabled,f.upstream)).json()).toMatchObject({available:true,sideHungAvailable:true});});
 });

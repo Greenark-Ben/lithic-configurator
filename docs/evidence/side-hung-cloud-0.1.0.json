@@ -1,0 +1,38 @@
+{
+  "productId": "lithic.window.side-hung-outward",
+  "adapter": "lithic-window-sidehung-aps-browser/0.1.0",
+  "sourceBundleSha256": "80086b4508f50a2b9a347fa04276b137053ae4df1b9bb2d3cba4530cd31cd551",
+  "proofRequestSha256": "e45c7089aa5c45cc5f8d0bc6d7ca6c223238bc488e1197f043543ed5b2594baa",
+  "familySha256": "6355b36b544fa3a4fd97a9d9f6cfa9db3217780466a56f2cb760bcb7f1201613",
+  "cloudReportSha256": "c2302bb1d6806290c14775938a17f8f36435c4f9126c2a781a7b5deeac7493f2",
+  "desktopReviewSha256": "c0cbf1ac582985b6013ade800b31073c6f9cd2ae8b14e59a9d214fcd694f6caf",
+  "cloudGeometryPassed": true,
+  "desktopReviewPassed": true,
+  "finePlansInspected": true,
+  "reviewedAnglesDegrees": [
+    0,
+    45,
+    90
+  ],
+  "sizeMm": [
+    880,
+    1180
+  ],
+  "handing": "left viewed from outside",
+  "nativeParameterFlex": false,
+  "manufacturerApproved": false,
+  "manufacturerMechanismVerified": false,
+  "maximumOpeningVerified": false,
+  "source": "One paid APS proof; exact downloaded RFA inspected in isolated desktop Revit 2024 documents.",
+  "nativeForms": {
+    "directShapes": 0,
+    "voidExtrusions": 16,
+    "freeForms": 0,
+    "sweeps": 8,
+    "solidExtrusions": 21
+  },
+  "hostedCloudCases": 48,
+  "materialCloudCases": 15,
+  "activeProjectPreserved": true,
+  "warnings": []
+}

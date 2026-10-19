@@ -1,3 +1,4 @@
+import {validateSideHungRequest,validateSideHungCloudReport,SIDE_HUNG_BUILDER} from './sideHungCloud';
 import {validateSharedParameters} from '../src/sharedParameters';
 import {unzipSync} from 'fflate';
 import {FIXED_WINDOW_DEFINITION} from '../src/profiles';
@@ -7,19 +8,19 @@ import {zipFiles,NATIVE_BUILDER} from '../src/nativeHandoff';
 export type StoreObject={etag:string;body:ReadableStream;json<T>():Promise<T>;arrayBuffer():Promise<ArrayBuffer>};
 export type CloudStore={get(key:string):Promise<StoreObject|null>;list(options:{prefix:string;limit:number;cursor?:string}):Promise<{objects:{key:string}[];truncated:boolean;cursor?:string}>;put(key:string,value:string|Uint8Array,options?:{onlyIf:{etagMatches?:string;etagDoesNotMatch?:string}}):Promise<{etag:string}|null>;delete(key:string):Promise<void>};
 export type CloudEnv={APS_CLIENT_ID?:string;APS_CLIENT_SECRET?:string;BUCKET?:CloudStore};
-export type CloudAssets={bundle:Uint8Array;template:Uint8Array;bundleSha256:string};
+export type CloudAssets={bundle:Uint8Array;template:Uint8Array;bundleSha256:string;genericTemplate?:Uint8Array;enabled?:boolean;sideHung?:CloudAssets};
 type State='preparing'|'queued'|'building'|'checking'|'ready'|'failed'|'needs-attention';
-type Job={id:string;scope:string;status:State;sizeMm:number[];configuration:Configuration;createdAt:string;requestSha256:string;workItemId?:string;submissionAttempted?:boolean;checkingAt?:string;resultFinalized?:boolean;resultObject?:string;uploadKey?:string;bucket?:string;error?:string;familyFile?:string;familySha256?:string;resultSha256?:string;builderVersion?:string};
+type Job={productId?:string;bundleSha256?:string;id:string;scope:string;status:State;sizeMm:number[];configuration:Configuration;createdAt:string;requestSha256:string;workItemId?:string;submissionAttempted?:boolean;checkingAt?:string;resultFinalized?:boolean;resultObject?:string;uploadKey?:string;bucket?:string;error?:string;familyFile?:string;familySha256?:string;resultSha256?:string;builderVersion?:string};
 const HOST='https://developer.api.autodesk.com',DA=HOST+'/da/us-east/v3',ADAPTER='lithic-window-fixed-aps-browser/0.3.0';
 const LEGACY_BUILDER='lithic-afkc-desktop/0.2.2';
-const bundleName='LithicWindowFixedBrowser',activityName='LithicWindowFixedBrowserActivity',alias='browser';
+const alias='browser';
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{'cache-control':'no-store'}});
 export async function sha256(bytes:Uint8Array){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(bytes).buffer))].map(n=>n.toString(16).padStart(2,'0')).join('')}
 const decode=(value:string)=>new TextEncoder().encode(value);
 const jobKey=(scope:string,id:string)=>`revit/jobs/${scope}/${id}.json`;
 const lockKey=(scope:string)=>`revit/locks/${scope}`;
 const fileKey=(j:Job,name:string)=>`revit/results/${j.scope}/${j.id}/${name}`;
-const publicJob=(j:Job)=>({id:j.id,status:j.status,sizeMm:j.sizeMm,configuration:j.configuration,createdAt:j.createdAt,requestSha256:j.requestSha256,error:j.error,canRecover:!!j.workItemId&&j.status!=='ready'&&j.status!=='failed',nativeChecksPassed:j.status==='ready',visualReviewPassed:false,nativeParameterFlex:false,downloads:j.status==='ready'?{family:`/api/revit/jobs/${j.id}/family`,report:`/api/revit/jobs/${j.id}/report`,evidence:`/api/revit/jobs/${j.id}/evidence`}:undefined});
+const publicJob=(j:Job)=>({productId:j.productId??'lithic.window.fixed',id:j.id,status:j.status,sizeMm:j.sizeMm,configuration:j.configuration,createdAt:j.createdAt,requestSha256:j.requestSha256,error:j.error,canRecover:!!j.workItemId&&j.status!=='ready'&&j.status!=='failed',nativeChecksPassed:j.status==='ready',visualReviewPassed:false,nativeParameterFlex:false,downloads:j.status==='ready'?{family:`/api/revit/jobs/${j.id}/family`,report:`/api/revit/jobs/${j.id}/report`,evidence:`/api/revit/jobs/${j.id}/evidence`}:undefined});
 const DAILY_LIMIT=10;
 async function reserveSubmission(store:CloudStore){
  const key=`revit/usage/${new Date().toISOString().slice(0,10)}.json`;
@@ -65,12 +66,13 @@ class Aps {
  async alias(kind:string,name:string,version:number){const r=await this.api(`/${kind}/${name}/aliases`,'POST',{id:alias,version},[409]);if(r.allowedStatus===409)await this.api(`/${kind}/${name}/aliases/${alias}`,'PATCH',{version});}
 }
 
-async function prepareRuntime(api:Aps,env:CloudEnv,assets:CloudAssets){
- const store=env.BUCKET!,fingerprint=await sha256(decode(env.APS_CLIENT_ID!)),key=`revit/runtime/${fingerprint}/${assets.bundleSha256}.json`,saved=await store.get(key);
+async function prepareRuntime(api:Aps,env:CloudEnv,assets:CloudAssets,sideHung=false){
+ const bundleName=sideHung?'LithicWindowSideHungBrowser':'LithicWindowFixedBrowser',activityName=sideHung?'LithicWindowSideHungBrowserActivity':'LithicWindowFixedBrowserActivity';
+ const store=env.BUCKET!,fingerprint=await sha256(decode(env.APS_CLIENT_ID!)),key=`revit/runtime/${fingerprint}/${sideHung?'sidehung/':''}${assets.bundleSha256}.json`,saved=await store.get(key);
  if(saved)return saved.json<{activityId:string;bucket:string}>();
- const b=await api.version('appbundles',bundleName,{engine:'Autodesk.Revit+2024',description:'LITHIC Fixed Window browser generation'}),form=new FormData();for(const [k,v] of Object.entries(b.uploadParameters.formData))form.append(k,String(v));form.append('file',new Blob([new Uint8Array(assets.bundle).buffer],{type:'application/zip'}),'appbundle.zip');await api.transfer(b.uploadParameters.endpointURL,{method:'POST',body:form});await api.alias('appbundles',bundleName,b.version);
- const owner=env.APS_CLIENT_ID!,a=await api.version('activities',activityName,{engine:'Autodesk.Revit+2024',appbundles:[`${owner}.${bundleName}+${alias}`],commandLine:[`"$(engine.path)\\revitcoreconsole.exe" /al "$(appbundles[${bundleName}].path)"`],parameters:{input:{verb:'get',required:true,zip:true,localName:'input'},result:{verb:'put',required:true,localName:'results.zip'}},description:'Fixed-size LITHIC Fixed Window snapshots; native checks required, visual review pending'});await api.alias('activities',activityName,a.version);
- const bucket='lithic-window-fixed-browser-'+fingerprint.slice(0,20);await api.api(HOST+'/oss/v2/buckets','POST',{bucketKey:bucket,policyKey:'transient'},[409]);const runtime={activityId:`${owner}.${activityName}+${alias}`,bucket};await store.put(key,JSON.stringify(runtime));return runtime;
+ const b=await api.version('appbundles',bundleName,{engine:'Autodesk.Revit+2024',description:sideHung?'LITHIC Side-Hung Outward private proof':'LITHIC Fixed Window browser generation'}),form=new FormData();for(const [k,v] of Object.entries(b.uploadParameters.formData))form.append(k,String(v));form.append('file',new Blob([new Uint8Array(assets.bundle).buffer],{type:'application/zip'}),'appbundle.zip');await api.transfer(b.uploadParameters.endpointURL,{method:'POST',body:form});await api.alias('appbundles',bundleName,b.version);
+ const owner=env.APS_CLIENT_ID!,a=await api.version('activities',activityName,{engine:'Autodesk.Revit+2024',appbundles:[`${owner}.${bundleName}+${alias}`],commandLine:[`"$(engine.path)\\revitcoreconsole.exe" /al "$(appbundles[${bundleName}].path)"`],parameters:{input:{verb:'get',required:true,zip:true,localName:'input'},result:{verb:'put',required:true,localName:'results.zip'}},description:sideHung?'LITHIC Side-Hung Outward 880x1180 snapshot; visual review pending':'Fixed-size LITHIC Fixed Window snapshots; native checks required, visual review pending'});await api.alias('activities',activityName,a.version);
+ const bucket=(sideHung?'lithic-window-sidehung-browser-':'lithic-window-fixed-browser-')+fingerprint.slice(0,20);await api.api(HOST+'/oss/v2/buckets','POST',{bucketKey:bucket,policyKey:'transient'},[409]);const runtime={activityId:`${owner}.${activityName}+${alias}`,bucket};await store.put(key,JSON.stringify(runtime));return runtime;
 }
 async function releaseLock(store:CloudStore,j:Job){const l=await store.get(lockKey(j.scope));if(l&&(await l.json<{id:string}>()).id===j.id)await store.delete(lockKey(j.scope));}
 async function persist(store:CloudStore,j:Job){await store.put(jobKey(j.scope,j.id),JSON.stringify(j));}
@@ -83,7 +85,7 @@ async function inspectResult(api:Aps,store:CloudStore,j:Job){
  if(!j.resultFinalized){j.resultFinalized=true;await persist(store,j)}
  const bytes=new Uint8Array(await r.arrayBuffer());if(bytes.byteLength>20*1024*1024)throw new Error('Native result exceeds the supported download limit.');let total=0,entries=0;
  const files=unzipSync(bytes,{filter:file=>{entries++;total+=file.originalSize;if(entries>12||total>64*1024*1024||file.originalSize>32*1024*1024||file.name.includes('..')||/[\\/]/.test(file.name))throw new Error('Unexpected native result archive.');return true;}});
- if(!files['cloud-proof-report.json'])throw new Error('Native result lacks its report.');const report=JSON.parse(new TextDecoder().decode(files['cloud-proof-report.json'])),c=validateReport(report,{...j,builderVersion:j.builderVersion??LEGACY_BUILDER});
+ if(!files['cloud-proof-report.json'])throw new Error('Native result lacks its report.');const report=JSON.parse(new TextDecoder().decode(files['cloud-proof-report.json'])),c=j.builderVersion===SIDE_HUNG_BUILDER?validateSideHungCloudReport(report,j):validateReport(report,{...j,builderVersion:j.builderVersion??LEGACY_BUILDER});
  if(!files[c.familyFile]||!files[c.projectFile]||await sha256(files[c.familyFile])!==c.familySha256||await sha256(files[c.projectFile])!==c.projectSha256)throw new Error('Native file hashes do not match the checked report.');
  await store.put(fileKey(j,'family'),files[c.familyFile]);await store.put(fileKey(j,'report'),files['cloud-proof-report.json']);await store.put(fileKey(j,'evidence'),bytes);
  j.familyFile=c.familyFile;j.familySha256=c.familySha256;j.resultSha256=await sha256(bytes);j.status='ready';delete j.error;delete j.uploadKey;await persist(store,j);await releaseLock(store,j);
@@ -91,7 +93,7 @@ async function inspectResult(api:Aps,store:CloudStore,j:Job){
 
 export async function revitRoute(request:Request,env:CloudEnv,assets:CloudAssets,upstream:typeof fetch=fetch){
  const url=new URL(request.url),path=url.pathname,store=env.BUCKET;
- if(path==='/api/revit/status'&&request.method==='GET')return json({available:!!(env.APS_CLIENT_ID&&env.APS_CLIENT_SECRET&&store&&assets.bundle.length&&assets.template.length),engine:'Revit 2024',geometryMode:'fixed-size-snapshot'});
+ if(path==='/api/revit/status'&&request.method==='GET')return json({available:!!(env.APS_CLIENT_ID&&env.APS_CLIENT_SECRET&&store&&assets.bundle.length&&assets.template.length),engine:'Revit 2024',geometryMode:'fixed-size-snapshot',sideHungAvailable:!!(env.APS_CLIENT_ID&&env.APS_CLIENT_SECRET&&store&&assets.sideHung?.enabled&&assets.sideHung.bundle.length&&assets.sideHung.template.length&&assets.sideHung.genericTemplate?.length)});
  // The published Site remains owner-private behind Sites dispatch. Scope every record
  // to the trusted visitor identity; service-access QA has a separate namespace.
  if(request.headers.get('sec-fetch-site')==='cross-site'||(request.method==='POST'&&request.headers.get('origin')!==url.origin))return json({error:'Use LITHIC to start a build.'},403);
@@ -103,17 +105,21 @@ export async function revitRoute(request:Request,env:CloudEnv,assets:CloudAssets
   const usage=await store.get(`revit/usage/${new Date().toISOString().slice(0,10)}.json`),used=usage?(await usage.json<{count:number}>()).count:0;
   return json({jobs:jobs.filter(Boolean).sort((a,b)=>b!.createdAt.localeCompare(a!.createdAt)),cursor:page.truncated?page.cursor:undefined,usage:{limit:DAILY_LIMIT,used,remaining:Math.max(0,DAILY_LIMIT-used),resetsAt:new Date(new Date().setUTCHours(24,0,0,0)).toISOString()}});
  }
- if(path==='/api/revit/jobs'&&request.method==='POST'){
+ const proof=path==='/api/revit/proofs/sidehung';
+ if((path==='/api/revit/jobs'||proof)&&request.method==='POST'){
   if(!request.headers.get('content-type')?.includes('application/json'))return json({error:'Use a JSON build request.'},400);
   const reader=request.body?.getReader();if(!reader)return json({error:'Missing build request.'},400);let length=0;const chunks:Uint8Array[]=[];while(true){const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>150000){await reader.cancel();return json({error:'Build request is too large.'},413)}chunks.push(value)}const raw=new Uint8Array(length);let pos=0;for(const c of chunks){raw.set(c,pos);pos+=c.length}const text=new TextDecoder().decode(raw);
-  let config:Configuration;try{config=validateRequest(text)}catch(e){return json({error:(e as Error).message},400)}
+  let config:Configuration,sideHung=false;try{sideHung=JSON.parse(text)?.definition?.productId==='lithic.window.side-hung-outward';config=sideHung?validateSideHungRequest(text):validateRequest(text);if(proof&&!sideHung)throw new Error('This proof accepts only the side-hung definition.')}catch(e){return json({error:(e as Error).message},400)}
+  const payload=sideHung?assets.sideHung:assets;
+  if(sideHung&&(!payload?.bundle.length||!payload.template.length||!payload.genericTemplate?.length||(!proof&&!payload.enabled)))return json({error:'Side-hung cloud generation is awaiting its controlled proof and Revit review.'},503);
   const id=await sha256(raw),previous=await store.get(jobKey(scope,id));if(previous){const old=await previous.json<Job>();if(old.status==='failed'&&!old.submissionAttempted)await store.put(`revit/history/${scope}/${id}/${Date.now()}.json`,JSON.stringify(old));else return json(publicJob(old));}
-  const j:Job={id,scope,status:'preparing',sizeMm:[config.width,config.height],configuration:config,createdAt:new Date().toISOString(),requestSha256:id,builderVersion:NATIVE_BUILDER};
+  if(proof){const key=`revit/proofs/sidehung/${payload!.bundleSha256}`,old=await store.get(key);if(old&&(await old.json<{id:string}>()).id!==id)return json({error:'The single proof for this payload is already reserved. Recover its existing build; do not submit another.'},409);if(!old&&!await store.put(key,JSON.stringify({id}),{onlyIf:{etagDoesNotMatch:'*'}}))return json({error:'The proof is already being reserved. Check existing progress.'},409);}
+  const j:Job={productId:sideHung?'lithic.window.side-hung-outward':'lithic.window.fixed',bundleSha256:payload!.bundleSha256,id,scope,status:'preparing',sizeMm:[config.width,config.height],configuration:config,createdAt:new Date().toISOString(),requestSha256:id,builderVersion:sideHung?SIDE_HUNG_BUILDER:NATIVE_BUILDER};
   const locked=await store.put(lockKey(scope),JSON.stringify({id,createdAt:j.createdAt}),{onlyIf:{etagDoesNotMatch:'*'}});if(!locked){const l=await store.get(lockKey(scope)),existing=l?await store.get(jobKey(scope,(await l.json<{id:string}>()).id)):null;return existing?json({error:'A build is already active. Check its progress before starting another.',job:publicJob(await existing.json<Job>())},409):json({error:'A build is being prepared. Retry the status check shortly.'},409)}
   await persist(store,j);
   try{
-   const api=new Aps(env,upstream);await api.authenticate();const runtime=await prepareRuntime(api,env,assets);
-   const manifest=decode(JSON.stringify({builder:NATIVE_BUILDER,requestSha256:id,geometryMode:'fixed-size-snapshot',nativeParameterFlex:false}));const input=zipFiles([{name:'request.json',data:raw},{name:'manifest.json',data:manifest},{name:'window.rft',data:assets.template}]);
+   const api=new Aps(env,upstream);await api.authenticate();const runtime=await prepareRuntime(api,env,payload!,sideHung);
+   const manifest=decode(JSON.stringify({builder:j.builderVersion,bundleSha256:payload!.bundleSha256,requestSha256:id,geometryMode:'fixed-size-snapshot',nativeParameterFlex:false}));const input=zipFiles([{name:'request.json',data:raw},{name:'manifest.json',data:manifest},{name:'window.rft',data:payload!.template},...(sideHung?[{name:'generic.rft',data:payload!.genericTemplate!}]:[])]);
    const inputUrl=await api.upload(runtime.bucket,`input-${scope}-${id}.zip`,input),resultObject=`result-${scope}-${id}.zip`,upload=await api.api(api.object(runtime.bucket,resultObject)+'/signeds3upload?minutesExpiration=60');j.bucket=runtime.bucket;j.resultObject=resultObject;j.uploadKey=upload.uploadKey;await reserveSubmission(store);j.submissionAttempted=true;await persist(store,j);
    const work=await api.api('/workitems','POST',{activityId:runtime.activityId,arguments:{input:{url:inputUrl,verb:'get'},result:{url:upload.urls[0],verb:'put'}}});if(!work.id)throw new Error('APS did not return a build identifier.');j.workItemId=work.id;j.status='queued';await persist(store,j);return json(publicJob(j),202);
   }catch(e){j.status=j.submissionAttempted?'needs-attention':'failed';j.error=j.submissionAttempted?'Build submission could not be confirmed. Do not start it again; retain this build for support.':(e as Error).message;await persist(store,j);if(!j.submissionAttempted)await releaseLock(store,j);return json(publicJob(j),j.submissionAttempted?202:502);}

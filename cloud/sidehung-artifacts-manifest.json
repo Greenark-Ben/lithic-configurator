@@ -1,0 +1,24 @@
+{
+  "adapter": "lithic-window-sidehung-aps-browser/0.1.0",
+  "sourceBuilder": "lithic-window-sidehung-desktop/0.1.0",
+  "engine": "Autodesk.Revit+2024",
+  "files": {
+    "sidehung-appbundle.zip": "80086b4508f50a2b9a347fa04276b137053ae4df1b9bb2d3cba4530cd31cd551",
+    "sidehung-window.rft": "119e6e484175948046e95bad6a1d9c1f05eb544c5a6ff20722255b7276b2952b",
+    "sidehung-generic.rft": "0d2ebb732592657f255b736219c74bdee42b8697d515170045c3b37c1aad6f74"
+  },
+  "sourceFiles": {
+    "desktop_contract.py": "dbc18d454fa42fd3b2b1ac31cbb7d38d7876b98fdf9e818cf24c1cbaa8383209",
+    "fixed_contract.py": "6cecdbc63f1c8917caa93ecfd2444a62d24bd0a26aa345601985753b79f0a574",
+    "authoring.py": "5c8be3cfeee87778016c1ae7f91b2918184379d56f669c17b30acc34d2fa9001",
+    "build_closed.py": "445f4de411ab305a2ff4fb4f6a8fb5bd75a9c3efcb0f7e9424f3a3cf62f42d8e",
+    "corner_math.py": "9a9b70e799feef766b75f36d81f60b5f4ead203d3d01cf81e7551c40dbdd7cc7",
+    "build_native.py": "b068d58d415e93e2f10d14dcce92927a883969b44dcf79959f83af36ee95fed6",
+    "wrap_hosted.py": "7adfedf91176282c591a4bc60b6d1061dabe5f9cc3533858c7f2b5daa7a20715",
+    "material_controls.py": "3e19009239eb9ab727804a1940b9413b0dcd8bb9db2542cc1d956ca5435cd08d",
+    "export_builder.py": "c2c4ae1eca17efd9ca696b10dcdf0f3fb6e7eca2c29d9104eb6a202b19085499",
+    "definition.json": "07c74014475669958560fd3f4be94c97e1a1f249aea010bca2b98fb2fb51aa58",
+    "source.json": "e8154df41cd068432ba4a3963a97485266229f306ae33eb3b4aff3e6b0c7e731",
+    "hinge-reference.json": "6e2f1553e86f1b4ac9281c5d30c5c0083be694f2ab1f8a77460edb331b1a75d6"
+  }
+}

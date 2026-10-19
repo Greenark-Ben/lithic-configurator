@@ -13,5 +13,6 @@ __pycache__/
 # Licensed template and generated private APS payloads
 cloud/artifacts/
 cloud/package/
+cloud/package-sidehung/
 cloud/bin/
 cloud/obj/

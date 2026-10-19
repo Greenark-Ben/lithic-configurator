@@ -1,5 +1,17 @@
 import {createHash} from 'node:crypto';
 import {test,expect} from '@playwright/test';
+test('side-hung cloud generation sends the reviewed angle and invalidates downloads on edits',async({page})=>{
+ test.setTimeout(90000);let submissions=0,job:any;
+ await page.route('**/api/revit/status',r=>r.fulfill({json:{available:true,sideHungAvailable:true}}));
+ await page.route('**/api/revit/jobs',async r=>{if(r.request().method()==='GET'){await r.fulfill({json:{jobs:job?[job]:[]}});return}submissions++;const input=r.request().postDataJSON();expect(input.definition.productId).toBe('lithic.window.side-hung-outward');expect(input.configuration).toEqual({width:880,height:1180,interior:'white',exterior:'white',openingAngleDegrees:45});const digest=createHash('sha256').update(r.request().postData()!).digest('hex');job={id:digest,productId:input.definition.productId,status:'queued',createdAt:'2026-10-19T10:00:00Z',sizeMm:[880,1180],requestSha256:digest,configuration:input.configuration,nativeChecksPassed:false,visualReviewPassed:false,nativeParameterFlex:false};await r.fulfill({status:202,json:job})});
+ await page.route('**/api/revit/jobs/*',r=>r.fulfill({json:{...job,status:'ready',nativeChecksPassed:true,downloads:{family:'/api/revit/files/side.rfa',evidence:'/api/revit/files/side.zip'}}}));
+ await page.route('**/api/revit/files/side.rfa',r=>r.fulfill({headers:{'content-disposition':'attachment; filename="LITHIC-Window-SideHung-Outward-880x1180.rfa"'},body:'OFFLINE SIDE-HUNG TEST FILE'}));
+ await page.goto('/');await page.getByRole('button',{name:'Review LITHIC Side-Hung Outward Window'}).click();await page.getByRole('button',{name:'Approve product definition'}).click();
+ await page.locator('.swatches').nth(0).getByRole('button',{name:'White'}).click();await page.locator('.swatches').nth(1).getByRole('button',{name:'White'}).click();await page.getByRole('button',{name:'45°',exact:true}).click();
+ await page.getByRole('button',{name:'Build Revit family',exact:true}).click();await expect(page.getByText('Your Revit family is ready',{exact:true})).toBeVisible({timeout:20000});await expect(page.locator('canvas')).toBeVisible();
+ const pending=page.waitForEvent('download');await page.getByRole('link',{name:'Download Revit family',exact:true}).click();expect((await pending).suggestedFilename()).toBe('LITHIC-Window-SideHung-Outward-880x1180.rfa');
+ await page.getByRole('button',{name:'30°',exact:true}).click();await expect(page.getByRole('link',{name:'Download Revit family',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Build Revit family',exact:true})).toBeEnabled();await page.getByRole('button',{name:'45°',exact:true}).click();await expect(page.getByRole('link',{name:'Download Revit family',exact:true})).toBeVisible();expect(submissions).toBe(1);
+});
 test('cloud build keeps the viewer, shows progress and downloads the checked family',async({page})=>{
  test.setTimeout(60000);
  let submissions=0,job:any;

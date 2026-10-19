@@ -69,5 +69,7 @@ Import native-report.json into the matching approved browser configuration.
 Angle and finish edits invalidate that match. Reports remain unsigned local
 evidence; a technical pass is not visual or manufacturer approval.
 
-The APS endpoint independently rejects side-hung requests. Next is a separately
-validated side-hung cloud adapter and one actual cloud generation proof.
+Cloud generation is now available for this reviewed snapshot. The separate
+adapter passed one actual APS proof and desktop inspection of the downloaded
+family. See [side-hung APS generation](SIDE-HUNG-APS.md) for evidence, packaging,
+release gating and the remaining verification limits.

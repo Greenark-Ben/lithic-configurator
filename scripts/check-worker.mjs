@@ -21,4 +21,8 @@ for(const name of ['script.py','desktop_contract.py','build_closed.py','build_na
  assert.deepEqual(Buffer.from(await response.arrayBuffer()),readFileSync(new URL('../public/native/sidehung/'+name,import.meta.url)),name);
 }
 assert.equal((await get('/cloud/artifacts/window.rft')).status,404);
+assert.equal((await get('/cloud/artifacts/sidehung-generic.rft')).status,404);
+assert.equal((await get('/cloud/artifacts/sidehung-window.rft')).status,404);
+const capability=await worker.fetch(new Request('https://lithic.invalid/api/revit/status'),{APS_CLIENT_ID:'offline-check',APS_CLIENT_SECRET:'offline-check',BUCKET:{}});
+if(process.env.LITHIC_REQUIRE_CLOUD_PAYLOAD==='1')assert.deepEqual(await capability.json(),{available:true,engine:'Revit 2024',geometryMode:'fixed-size-snapshot',sideHungAvailable:true});
 console.log('Built Worker serves the exact side-hung handoff and keeps licensed templates private.');
