@@ -6,7 +6,7 @@ All geometry edits below occur once, during conversion of an isolated copy.
 """
 from __future__ import division
 from pyrevit import DB
-from coordinate_rules import BASE_SIZE, coordinate, distance_rule, formula
+from coordinate_rules import BASE_SIZE, coordinate, distance_rule, formula, dimension_origin
 
 MM = 1/304.8
 AXES = {'x':DB.XYZ.BasisX, 'y':DB.XYZ.BasisY, 'z':DB.XYZ.BasisZ}
@@ -33,6 +33,7 @@ class Datums(object):
         self.center['z'] = self.new_plane('z', 0, 'LITHIC Parametric Base')
         self.center['z'].Pinned = True
         self.planes = {('x', 0.0):self.center['x'], ('y', 0.0):self.center['y'], ('z', 0.0):self.center['z']}
+        self.anchors = {}
         self.parameters = {}
         self.alignments = []
         self.endpoint_dimensions = []
@@ -83,19 +84,31 @@ class Datums(object):
             dimension.IsLocked = False
         dimension.FamilyLabel = self.parameter(rule)
 
+    def anchor(self, axis, value):
+        origin = dimension_origin(axis, value)
+        if not origin:
+            return self.center[axis], 0
+        key = (axis, origin)
+        if key not in self.anchors:
+            plane = self.new_plane(axis, origin, 'LITHIC fixed origin '+axis+' '+str(origin))
+            plane.Pinned = True
+            self.anchors[key] = plane
+        return self.anchors[key], origin
+
     def datum(self, axis, value):
         key = (axis, round(value, 6))
         if key in self.planes:
             return self.planes[key]
         plane = self.new_plane(axis, value, 'LITHIC Parametric '+axis+' '+str(round(value, 6)))
         references = DB.ReferenceArray()
-        references.Append(self.center[axis].GetReference())
+        anchor, origin = self.anchor(axis, value)
+        references.Append(anchor.GetReference())
         references.Append(plane.GetReference())
         direction = AXES[axis]
         line = DB.Line.CreateBound(-10*direction, 10*direction)
         view = self.view(DB.XYZ.BasisZ if axis in ['x', 'y'] else DB.XYZ.BasisY)
         dimension = self.doc.FamilyCreate.NewDimension(view, line, references)
-        self.label(dimension, distance_rule(coordinate(axis, value), 0))
+        self.label(dimension, distance_rule(coordinate(axis, value), origin))
         self.planes[key] = plane
         return plane
 
@@ -109,17 +122,7 @@ class Datums(object):
         curve = model.GeometryCurve
         point = curve.GetEndPoint(end)
         value = point[{'x':0, 'y':1, 'z':2}[axis]]/MM
-        origin = 0
-        anchor = self.center[axis]
-        # NewAlignment accepts line-point, not arbitrary plane-point. A
-        # nonzero linear dimension provides the endpoint degree of freedom.
-        if abs(value) < 1e-7:
-            origin = -100
-            anchor = self.planes.get((axis, -100.0))
-            if anchor is None:
-                anchor = self.new_plane(axis, -100, 'LITHIC Parametric '+axis+' endpoint origin')
-                anchor.Pinned = True
-                self.planes[(axis, -100.0)] = anchor
+        anchor, origin = self.anchor(axis, value)
         ref = curve.GetEndPointReference(end)
         if ref is None:
             raise ValueError('A sketch endpoint has no dimension reference.')
@@ -137,6 +140,16 @@ class Datums(object):
         view = self.view(normal)
         models = curves_in(self.doc, sketch)
         endpoints = {}
+        # A joined horizontal or vertical edge already drives one coordinate
+        # of its neighbouring diagonal. Avoid a second label on that vertex.
+        driven = set()
+        for model in models:
+            edge = model.GeometryCurve
+            points = [edge.GetEndPoint(i) for i in [0, 1]]
+            for index in [0, 2]:
+                if abs(points[0][index]-points[1][index]) < 1e-8:
+                    for point in points:
+                        driven.add((tuple(round(point[i], 8) for i in range(3)), index))
         for model in models:
             curve = model.GeometryCurve
             a, b = [curve.GetEndPoint(i) for i in [0, 1]]
@@ -155,7 +168,9 @@ class Datums(object):
                 # This also preserves the mitre triangles as Width changes.
                 for end in [0, 1]:
                     for axis, index in [('x', 0), ('z', 2)]:
-                        if abs(normal[index]) < .9999:
+                        vertex = tuple(round(curve.GetEndPoint(end)[i], 8) for i in range(3))
+                        if abs(normal[index]) < .9999 and (vertex, index) not in driven:
+                            driven.add((vertex, index))
                             self.endpoint(view, model, end, axis)
         if path:
             for refs in endpoints.values():

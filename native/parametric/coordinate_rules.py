@@ -32,6 +32,16 @@ def evaluate(rule, width, height):
     name, coefficient, offset = rule
     return offset+coefficient*({'Width':width, 'Height':height}[name] if name else 0)
 
+def dimension_origin(axis, value):
+    # The mitre void's inner edge hits the centre at the 300 mm minimum.
+    # Measure from the opposite side so its driving length stays positive.
+    rule = coordinate(axis, value)
+    if abs(value) < 1e-7:
+        return -100
+    if axis == 'x' and evaluate(rule, 300, 300)*value <= 0:
+        return -200 if value > 0 else 200
+    return 0
+
 def distance_rule(rule, origin):
     value = evaluate(rule, *BASE_SIZE)-origin
     if abs(value) < 1e-7:

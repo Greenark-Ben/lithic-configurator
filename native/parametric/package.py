@@ -27,7 +27,7 @@ def package(native_root, family, report_path, output):
         raw = (native_root/name).read_bytes().replace(b'\r\n', b'\n')
         if accepted['packageHashes'][name] not in [hashlib.sha256(raw).hexdigest(), hashlib.sha256(raw.replace(b'\n', b'\r\n')).hexdigest()]:
             raise ValueError('The release source lacks its accepted native hash: '+name)
-    files = {name:(root/name).read_bytes() for name in ['coordinate_rules.py', 'constraints.py', 'proof.py']}
+    files = {name:(root/name).read_bytes() for name in ['acceptance.py', 'coordinate_rules.py', 'constraints.py', 'proof.py']}
     for name in source_files[1:]:
         files[name] = (native_root/name).read_bytes()
     snapshot = (native_root/'script.py').read_text(encoding='utf-8')

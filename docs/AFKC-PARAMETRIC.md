@@ -31,3 +31,11 @@ The first constraint or check failure stops the experiment and leaves `nativePar
 The packaged pyRevit command is `LITHIC > Native > Fixed Flex Proof`. Its README and installer are included in the private candidate ZIP. Open a blank Revit 2024 project with the included baseline family closed. Retain `parametric-report.json`, any candidate RFA and saved test RVTs. Local Codex can inspect and repair an actual solver failure using this report.
 
 Only after that native gate and visual review pass should a separate release integrate the new family into cloud generation, bump the builder/source schema and update download/report validation. Existing fixed-size history must remain interpretable as fixed-size history. A production `nativeParameterFlex=true` claim is explicitly blocked until this evidence exists.
+
+### Desktop acceptance changes
+
+The runner repeats all nine family steps after reopening the RFA. It checks editable type controls and 22 measured components at each step. Five distinct placements must retain the same type, face the host exterior and cut the expected volume in the 100, 200, 300, 500 and repeat 200 mm walls. The itemized window schedule must show the expected Width and Height for marks Q1 through Q5, independently of the material takeoff and type readings. Every RVT is checked again after reopening.
+
+The 300 mm case brings the inner mitre-cut vertex to the centreline. A fixed reference on the opposite side keeps its labelled distance positive. Joined diagonal vertices reuse the adjacent edge constraint where it already controls the coordinate.
+
+These changes still require Revit 2024 execution. Python tests cover dimension arithmetic and rejection of missing steps, stale rows, duplicate placements and incomplete persistence evidence.

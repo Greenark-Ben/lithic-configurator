@@ -17,7 +17,8 @@ from constraints import install
 import baseline_helpers as native
 from contract import native_specs
 from authoring import authoring_checks, shared_family_checks, shared_schedule, shared_project_checks
-from quantity_audit import inspect as quantity_checks
+from quantity_audit import inspect as quantity_checks, cells
+from acceptance import schedule_result, host_result, complete
 
 VERSION = 'lithic-fixed-parametric-proof/0.1'
 MM = 1/304.8
@@ -34,7 +35,7 @@ def write(path, value):
 def identity(document):
     return {'forms':sorted(e.UniqueId for e in DB.FilteredElementCollector(document).OfClass(DB.GenericForm)),
             'openings':sorted(e.UniqueId for e in DB.FilteredElementCollector(document).OfClass(DB.Opening)),
-            'symbols':sorted(e.UniqueId for e in DB.FilteredElementCollector(document).OfClass(DB.SymbolicCurve))}
+            'symbols':sorted(e.UniqueId for e in DB.FilteredElementCollector(document).OfClass(DB.CurveElement) if isinstance(e, DB.SymbolicCurve))}
 
 def elements_for(document, specs, source, materials, exterior):
     candidates = list(DB.FilteredElementCollector(document).OfClass(DB.CombinableElement))
@@ -68,6 +69,22 @@ def set_family_size(document, width, height):
     manager.Set(manager.get_Parameter(DB.BuiltInParameter.FAMILY_HEIGHT_PARAM), height*MM)
     document.Regenerate()
 
+def new_dimension_schedule(project):
+    view = DB.ViewSchedule.CreateSchedule(project, DB.ElementId(DB.BuiltInCategory.OST_Windows))
+    view.Name = 'LITHIC native window sizes'
+    view.Definition.IsItemized = True
+    fields = {f.ParameterId.IntegerValue:f for f in view.Definition.GetSchedulableFields()}
+    bip = DB.BuiltInParameter
+    for param in [bip.ALL_MODEL_MARK, bip.FAMILY_WIDTH_PARAM, bip.FAMILY_HEIGHT_PARAM]:
+        field = view.Definition.AddField(fields[DB.ElementId(param).IntegerValue])
+        if param != bip.ALL_MODEL_MARK:
+            fmt = DB.FormatOptions(DB.UnitTypeId.Millimeters)
+            fmt.UseDefault = False
+            fmt.Accuracy = .01
+            fmt.SetSymbolTypeId(DB.ForgeTypeId())
+            field.SetFormatOptions(fmt)
+    return view
+
 def new_quantity_schedule(project):
     view = DB.ViewSchedule.CreateMaterialTakeoff(project, DB.ElementId(DB.BuiltInCategory.OST_Windows))
     view.Name = 'LITHIC parametric quantity evidence'
@@ -92,13 +109,18 @@ def family_state(document, source, width, height, exterior, materials, ids, expe
     authored = authoring_checks(document, source, width, height, exterior, elements, [])
     current_plans = native.family_plan_signatures(document)
     shared = shared_family_checks(document, source)
-    checks = {'sameNativeElements':identity(document) == expected_identity,
+    manager = document.FamilyManager
+    controls = [manager.get_Parameter(p) for p in (DB.BuiltInParameter.FAMILY_WIDTH_PARAM, DB.BuiltInParameter.FAMILY_HEIGHT_PARAM)]
+    actual = [manager.CurrentType.AsDouble(p)/MM for p in controls]
+    editable = all(not p.IsInstance and not p.IsDeterminedByFormula for p in controls)
+    checks = {'typeDimensionsMm':actual, 'editable':editable, 'sameNativeElements':identity(document) == expected_identity,
               'parts':parts, 'planCoordinatesPassed':current_plans == shifted_plans(plans, width, height),
               'authoring':authored, 'sharedParameters':shared, 'warnings':native.warning_text(document)}
-    checks['passed'] = checks['sameNativeElements'] and all(p['passed'] for p in parts) and checks['planCoordinatesPassed'] and all(p['passed'] for p in shared) and not checks['warnings'] and all(authored[k] for k in ['nativeAuthoringPassed', 'materialsBoundPassed', 'cornerChecksPassed', 'cavitiesEmptyPassed', 'planVisibilityPassed'])
+    checks['passed'] = (editable and all(abs(a-b) < .1 for a, b in zip(actual, [width, height]))
+                        and checks['sameNativeElements'] and len(parts) == 22 and all(p['passed'] for p in parts)) and checks['planCoordinatesPassed'] and all(p['passed'] for p in shared) and not checks['warnings'] and all(authored[k] for k in ['nativeAuthoringPassed', 'materialsBoundPassed', 'cornerChecksPassed', 'cavitiesEmptyPassed', 'planVisibilityPassed'])
     return checks
 
-def project_state(project, symbol, source, width, height, exterior, instances, hosts, uncut, views, plans, shared_view, quantity_view):
+def project_state(project, symbol, source, width, height, exterior, instances, hosts, uncut, views, plans, shared_view, quantity_view, dimension_view):
     specs = native_specs(source, width, height)
     expected_plans = shifted_plans(plans, width, height)
     states = []
@@ -107,24 +129,28 @@ def project_state(project, symbol, source, width, height, exterior, instances, h
         symbols = native.hosted_plan_checks(instance, views, expected_plans)
         thickness = project.GetElement(host.GetTypeId()).Width/MM
         expected = width*height*thickness
-        opening = abs(initial_volume-native.volume(host)-expected) <= max(1, expected*.001)
-        states.append({'instanceId':instance.UniqueId, 'wallThicknessMm':thickness, 'geometry':geometry, 'plans':symbols,
-                       'openingPassed':opening, 'hostPassed':instance.Host is not None and instance.Host.Id == host.Id,
-                       'passed':geometry['passed'] and opening and instance.Host is not None and instance.Host.Id == host.Id and all(p['passed'] for p in symbols.values())})
+        removed = initial_volume-native.volume(host)
+        opening = abs(removed-expected) <= max(1, expected*.001)
+        facing = instance.FacingOrientation.DotProduct(host.Orientation) > .999
+        states.append({'exteriorPassed':facing, 'instanceId':instance.UniqueId, 'wallThicknessMm':thickness, 'geometry':geometry, 'plans':symbols,
+                       'removedMm3':removed, 'expectedOpeningMm3':expected,
+                       'sameType':instance.GetTypeId() == symbol.Id, 'openingPassed':opening, 'hostPassed':instance.Host is not None and instance.Host.Id == host.Id,
+                       'passed':facing and geometry['passed'] and opening and instance.Host is not None and instance.Host.Id == host.Id and all(p['passed'] for p in symbols.values())})
+    schedule = schedule_result(cells(dimension_view), width, height)
     quantity = quantity_checks(project, quantity_view)
     shared = shared_project_checks(project, symbol, source, shared_view)
     dimensions = [symbol.get_Parameter(p).AsDouble()/MM for p in [DB.BuiltInParameter.FAMILY_WIDTH_PARAM, DB.BuiltInParameter.FAMILY_HEIGHT_PARAM]]
     warnings = native.warning_text(project)
     return {'hosts':states, 'quantities':quantity, 'sharedParameters':shared, 'warnings':warnings,
-            'scheduleDimensionsMm':dimensions,
-            'passed':all(s['passed'] for s in states) and quantity['passed'] and shared['passed'] and not warnings and all(abs(a-b) < .1 for a, b in zip(dimensions, [width, height]))}
+            'typeDimensionsMm':dimensions, 'dimensionSchedule':schedule,
+            'passed':schedule['passed'] and host_result(states) and quantity['passed'] and shared['passed'] and not warnings and all(abs(a-b) < .1 for a, b in zip(dimensions, [width, height]))}
 
 def run(application, active, output):
     if int(application.VersionNumber) != 2024:
         raise ValueError('The first native acceptance target is Revit 2024.')
     if active is None or active.IsFamilyDocument:
         raise ValueError('Run the proof from a blank project, with the input family closed.')
-    for name in ['coordinate_rules', 'constraints', 'baseline_helpers', 'contract', 'authoring', 'drawings', 'quantity_audit']:
+    for name in ['acceptance', 'coordinate_rules', 'constraints', 'baseline_helpers', 'contract', 'authoring', 'drawings', 'quantity_audit']:
         module = __import__(name)
         if os.path.normcase(os.path.dirname(os.path.abspath(module.__file__))) != os.path.normcase(HERE):
             raise ValueError('A cached module from another pyRevit command is active: '+name)
@@ -142,6 +168,8 @@ def run(application, active, output):
     baseline = baseline_report['cases'][0]
     if baseline_report.get('geometryChecksPassed') is not True or baseline.get('status') != 'passed' or baseline.get('sizeMm') != list(BASE_SIZE) or baseline['familySha256'] != sha(os.path.join(HERE, 'baseline.rfa')):
         raise ValueError('The input family lacks its exact checked baseline report.')
+    if os.path.isdir(output) and os.listdir(output):
+        raise ValueError("Use a new proof output directory.")
     if not os.path.isdir(output):
         os.makedirs(output)
     report_path = os.path.join(output, 'parametric-report.json')
@@ -150,7 +178,7 @@ def run(application, active, output):
               'inputFamilySha256':baseline['familySha256'], 'baselineRequestSha256':baseline_report['requestSha256'],
               'sourceBuilder':baseline_report['sourceBuilder'], 'nativeParameterFlex':False, 'manufacturerApproved':False,
               'visualReviewPassed':False, 'status':'running', 'familyCases':[], 'projectCases':[], 'artifacts':[]}
-    active_before = {'modified':active.IsModified, 'elements':DB.FilteredElementCollector(active).GetElementCount()}
+    active_before = {'modified':active.IsModified, 'elements':DB.FilteredElementCollector(active).WhereElementIsNotElementType().GetElementCount()}
     family = project = transaction = None
     try:
         family = application.OpenDocumentFile(os.path.join(HERE, 'baseline.rfa'))
@@ -169,16 +197,23 @@ def run(application, active, output):
             native.text_parameter(family, name, value)
         commit(transaction)
         report['editableControlsPassed'] = all(not manager.get_Parameter(p).IsDeterminedByFormula for p in [DB.BuiltInParameter.FAMILY_WIDTH_PARAM, DB.BuiltInParameter.FAMILY_HEIGHT_PARAM])
-        for width, height in PROOF_SIZES:
-            transaction = DB.Transaction(family, 'LITHIC native Width and Height flex')
-            transaction.Start()
-            set_family_size(family, width, height)
-            commit(transaction)
-            state = family_state(family, source, width, height, exterior, materials, ids, original_identity, original_plans)
-            report['familyCases'].append({'sizeMm':[width, height], 'checks':state, 'passed':state['passed']})
-            write(report_path, report)
-            if not state['passed']:
-                raise ValueError('Family flex failed at '+str(width)+' x '+str(height))
+        def flex_family(group):
+            report[group] = []
+            for width, height in PROOF_SIZES:
+                transaction = DB.Transaction(family, 'LITHIC native Width and Height flex')
+                transaction.Start()
+                try:
+                    set_family_size(family, width, height)
+                    commit(transaction)
+                finally:
+                    if transaction.GetStatus() == DB.TransactionStatus.Started:
+                        transaction.RollBack()
+                state = family_state(family, source, width, height, exterior, materials, ids, original_identity, original_plans)
+                report[group].append({'sizeMm':[width, height], 'checks':state, 'passed':state['passed']})
+                write(report_path, report)
+                if not state['passed']:
+                    raise ValueError('Family flex failed at '+str(width)+' x '+str(height))
+        flex_family('familyCases')
         candidate = os.path.join(output, 'LITHIC-Fixed-parametric-CANDIDATE.rfa')
         native.save(family, candidate)
         family.Close(False)
@@ -187,9 +222,12 @@ def run(application, active, output):
         report['reopenedFamily'] = state
         if not state['passed']:
             raise ValueError('The saved family lost its baseline constraints or geometry.')
+        # Exercise the serialized constraints, then return to the saved size.
+        flex_family('reopenedFamilyCases')
         project = application.NewProjectDocument(DB.UnitSystem.Metric)
         loaded = family.LoadFamily(project)
-        symbol = project.GetElement(list(loaded.GetFamilySymbolIds())[0])
+        symbol_id, = list(loaded.GetFamilySymbolIds())
+        symbol = project.GetElement(symbol_id)
         transaction = DB.Transaction(project, 'LITHIC isolated parametric host and quantity proof')
         transaction.Start()
         level = DB.Level.Create(project, 0)
@@ -207,9 +245,15 @@ def run(application, active, output):
         hosts = [project.GetElement(c['wallId']) for c in host_cases]+[wall]
         uncut = [c['uncutWallMm3'] for c in host_cases]+[volume]
         for i, placed in enumerate(instances):
+            if placed.FacingOrientation.DotProduct(hosts[i].Orientation) < 0:
+                if not placed.CanFlipFacing or not placed.flipFacing():
+                    raise ValueError('Unable to orient a window towards the exterior.')
             placed.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MARK).Set('Q'+str(i+1))
+        project.Regenerate()
         shared_view = shared_schedule(project, source)
         quantity_view = new_quantity_schedule(project)
+        dimension_view = new_dimension_schedule(project)
+        dimension_id = dimension_view.UniqueId
         commit(transaction)
         views = {lod:project.GetElement(uid) for lod, uid in view_ids.items()}
         instance_ids = [i.UniqueId for i in instances]
@@ -229,7 +273,7 @@ def run(application, active, output):
                 vr.SetOffset(DB.PlanViewPlane.CutPlane, (900+height/2)*MM)
                 view.SetViewRange(vr)
             commit(transaction)
-            state = project_state(project, symbol, source, width, height, exterior, instances, hosts, uncut, views, original_plans, shared_view, quantity_view)
+            state = project_state(project, symbol, source, width, height, exterior, instances, hosts, uncut, views, original_plans, shared_view, quantity_view, dimension_view)
             report['projectCases'].append({'sizeMm':[width, height], 'checks':state, 'passed':state['passed']})
             write(report_path, report)
             if not state['passed']:
@@ -243,7 +287,8 @@ def run(application, active, output):
             hosts = [project.GetElement(uid) for uid in host_ids]
             views = {lod:project.GetElement(uid) for lod, uid in view_ids.items()}
             shared_view, quantity_view = project.GetElement(shared_id), project.GetElement(quantity_id)
-            reopened = project_state(project, symbol, source, width, height, exterior, instances, hosts, uncut, views, original_plans, shared_view, quantity_view)
+            dimension_view = project.GetElement(dimension_id)
+            reopened = project_state(project, symbol, source, width, height, exterior, instances, hosts, uncut, views, original_plans, shared_view, quantity_view, dimension_view)
             report['projectCases'][-1]['reopened'] = reopened
             report['projectCases'][-1]['passed'] = state['passed'] and reopened['passed']
             report['artifacts'].append({'file':os.path.basename(path), 'sha256':sha(path)})
@@ -265,11 +310,11 @@ def run(application, active, output):
         for document in [project, family]:
             if document is not None and document.IsValidObject:
                 document.Close(False)
-        active_after = {'modified':active.IsModified, 'elements':DB.FilteredElementCollector(active).GetElementCount()}
+        active_after = {'modified':active.IsModified, 'elements':DB.FilteredElementCollector(active).WhereElementIsNotElementType().GetElementCount()}
         report['activeProjectPreserved'] = active_before == active_after
         if not report['activeProjectPreserved']:
             report['status'] = 'failed'
-        report['nativeParameterFlex'] = report['status'] == 'native-checks-passed-awaiting-visual-review' and report['editableControlsPassed'] and len(report['familyCases']) == len(PROOF_SIZES) and len(report['projectCases']) == len(PROOF_SIZES) and all(c['passed'] for c in report['familyCases']+report['projectCases'])
+        report['nativeParameterFlex'] = report['status'] == 'native-checks-passed-awaiting-visual-review' and report['editableControlsPassed'] and complete(report, PROOF_SIZES)
         if report['status'] != 'failed' and not report['nativeParameterFlex']:
             report['status'] = 'failed'
         write(report_path, report)
