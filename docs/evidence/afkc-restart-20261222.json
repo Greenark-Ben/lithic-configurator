@@ -1,0 +1,54 @@
+{
+  "date": "2026-12-22",
+  "deployedSiteSource": "56c372314b775eabaf37c709bc3fa9d4bf23f49f",
+  "operation": "existing fixed-window cloud journey restart check",
+  "coverage": [
+    "service availability",
+    "current request validation",
+    "APS native execution",
+    "checked RFA/report/evidence downloads"
+  ],
+  "browserVisualJourney": "blocked at sign-in; not claimed passed",
+  "requestSha256": "136860165d57badfe6ddb0bf3bc25510616c7eede132082d0d158f492cfaefe7",
+  "sourceBuilder": "lithic-window-fixed-desktop/0.3.1",
+  "sizeMm": [
+    1200,
+    1500
+  ],
+  "geometryChecksPassed": true,
+  "nativeParameterFlex": false,
+  "visualReviewPassed": false,
+  "manufacturerApproved": false,
+  "familySha256": "d3cfb84180d6b1cc058b6b1203445a6c6fda338806e3fc75afa832596fc5d478",
+  "reportSha256": "43216ab9216f329f075282e33c8f5f2c59aa1e32dc7d8b9f150d6829bf64d1a2",
+  "componentCount": 22,
+  "allComponentsPassed": true,
+  "hostThicknessCases": [
+    {
+      "wallThicknessMm": 100,
+      "passed": true,
+      "savedReopenedPassed": true
+    },
+    {
+      "wallThicknessMm": 200,
+      "passed": true,
+      "savedReopenedPassed": true
+    },
+    {
+      "wallThicknessMm": 300,
+      "passed": true,
+      "savedReopenedPassed": true
+    },
+    {
+      "wallThicknessMm": 500,
+      "passed": true,
+      "savedReopenedPassed": true
+    }
+  ],
+  "warnings": [],
+  "parametricCandidate": {
+    "nativeExecution": "pending",
+    "productionPromoted": false,
+    "reason": "No modified native builder execution environment is connected in this session"
+  }
+}
